@@ -1,6 +1,10 @@
 import User from "../models/User.js";
 import bcrypt from "bcryptjs";
 import { generateToken } from "../lib/utils.js";
+import { sendWelcomeEmail } from "../emails/emailHandlers.js";
+import { ENV } from "../lib/env.js";
+import cloudinary from "../lib/cloudinary.js";
+
 
 export const signup = async (req, res) => {
 
@@ -55,6 +59,12 @@ export const signup = async (req, res) => {
       });
 
       //todo: send a welcome email to the user
+
+      try{
+        await sendWelcomeEmail(savedUser.email, savedUser.fullName, ENV.CLIENT_URL);
+      }catch(error){
+        console.error("Error sending welcome email: ", error.message);
+      }
     }else{
       res.status(400).json({message:"Inavalid user data"});
     }
@@ -64,3 +74,54 @@ export const signup = async (req, res) => {
     res.status(500).json({message: "Internal server error"});
   }
 }
+
+export const login = async (req, res) =>{
+  const {email, password} =  req.body;
+
+  try{
+    //user exist with this email or not
+    const user = await User.findOne({email});
+    if(!user) return res.status(400).json({message:"Invalid credentials"});
+    //never tell the cliebt which one is incorrect: password or email
+    const isPaswordCorrect = await bcrypt.compare(password,user.password);
+    if(!isPaswordCorrect) return res.status(400).json({message:"Invalid credentials"});
+
+    generateToken(user._id,res);
+    res.status(200).json({
+      id: user._id,
+      fullName: user.fullName,
+      email: user.email,
+      profilePic: user.profilePic,
+    });
+
+  }catch(error){
+    console.error("Error in login controller: ",error);
+    res.status(500).json({message: "Internal server error"});
+  }
+}
+
+export const logout = (_, res) =>{
+  res.cookie("jwt","",{maxAge:0})//get rid off the cookie by setting maxAge to 0
+  res.status(200).json({message:"Logged out Successfully"});
+}
+
+export const updateProfile = async (req, res) => {
+  try{
+    const {profilePic} = req.body;
+    if(!profilePic) return res.status(400).json({message: "Profile pic is required"});
+
+    const userId = req.user._id;
+
+    const uploadResponse = await cloudinary.uploader.upload(profilePic);
+
+    const updatedUser = await User.findByIdAndUpdate(userId,
+      {profilePic: uploadResponse.secure_url},
+      {new: true}
+    );
+
+    res.status(200).json(updatedUser)
+  }catch(error){  
+console.log("error in update profile:", error);
+res.status(500).json({message: "Internal Server error"});
+  }
+};
